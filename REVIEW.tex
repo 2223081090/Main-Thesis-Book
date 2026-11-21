@@ -1,0 +1,64 @@
+\section{Overview}
+
+Crash-severity prediction has been investigated extensively over recent decades, evolving from classical statistical formulations to modern machine-learning paradigms \cite{chawla2002smote}. While earlier studies relied predominantly on traditional statistical techniques, contemporary research has increasingly embraced machine-learning algorithms due to their superior capability to capture intricate, nonlinear relationships among multidimensional crash determinants \cite{joloudari2022effective}. This chapter reviews the existing literature across four thematic areas central to this thesis: (i) ensemble machine-learning models applied to crash-severity classification \cite{chen2024survey}; (ii) explainable artificial intelligence (XAI) methods, particularly SHAP, used to interpret complex model decisions \cite{elreedy2024theoretical}; (iii) techniques for managing class imbalance, an intrinsic characteristic of traffic collision datasets \cite{carriero2025harms}; and (iv) empirical evidence linking vehicle operating speed and speed-enforcement interventions to collision frequency and severity \cite{amancio2026effectiveness}. The chapter concludes by identifying the specific research gap addressed by this thesis.
+
+\section{Ensemble Machine Learning for Crash Severity Prediction}
+
+A substantial body of recent research confirms that tree-based ensemble methods—most prominently Random Forest, XGBoost, LightGBM, and CatBoost—consistently outperform traditional statistical approaches in crash-severity classification tasks. While early investigations established that Random Forest improved predictive performance over conventional parametric baselines, subsequent studies showed that gradient-boosting algorithms such as XGBoost, LightGBM, and CatBoost achieve even higher predictive accuracy and robustness when applied to complex collision data. These models have also been effectively coupled with probabilistic frameworks and post-hoc explainability techniques to improve both prediction performance and model interpretability \cite{epstein2026intelligent}. Regional case studies published in recent years corroborate these observations across diverse geographic contexts and dataset scales. Investigations conducted in Saudi Arabia, China, the United States, and Qatar consistently report that gradient-boosting algorithms achieve superior predictive performance compared with baseline machine-learning techniques. In several cases, SHAP-based analysis identified traffic violations, excessive speed, weather conditions, and driver- and vehicle-related factors as the most influential predictors of crash severity. These studies also demonstrated that binary severity reformulation and advanced hyperparameter optimization techniques further improve model performance when dealing with highly imbalanced crash datasets \cite{gao2025assessing}. A recent systematic review and meta-analysis covering studies published between 2014 and 2025 provides further evidence of the continued advancement of ensemble learning for crash-severity prediction. The review reported a steady improvement in average predictive performance over the past decade while also noting diminishing returns beyond approximately 85\% F1-score, suggesting that the stochastic nature of traffic crashes imposes an upper bound on achievable prediction accuracy. These findings provide an important benchmark for evaluating the experimental results presented in Chapter~4 of this thesis and support a cautious interpretation of exceptionally high predictive performance in light of dataset characteristics and label construction \cite{tilahun2023safety}.
+
+\section{Explainable AI and SHAP in Transportation Safety Research}
+
+As ensemble machine-learning models have become the dominant approach for crash-severity prediction, transportation-safety researchers have increasingly incorporated explainable artificial intelligence (XAI) techniques to improve model transparency and interpretability. Among these techniques, SHAP (SHapley Additive exPlanations), which is based on cooperative game theory, has emerged as one of the most widely adopted methods for interpreting tree-based ensemble models. Recent studies have successfully integrated SHAP with XGBoost and other boosting algorithms to identify the most influential factors affecting crash severity, demonstrating that speed-related variables, driver behavior, road characteristics, weather conditions, and environmental factors consistently rank among the most important predictors. These studies also highlight SHAP's ability to explain both the magnitude and direction of each feature's contribution to individual predictions, making it particularly valuable for transportation safety research \cite{wilson2010speed}. Several recent studies also emphasize an important methodological distinction between SHAP importance and a model's native feature-importance measures. While native importance metrics, such as gain or split frequency, primarily reflect how often a feature is selected during tree construction, SHAP quantifies the marginal contribution of each feature to individual predictions. Consequently, the two approaches may produce different feature rankings, particularly for high-cardinality variables. This distinction is directly relevant to the present study and is examined in detail through comparative feature-importance analysis in Chapter~4 and further discussed in Chapter~5 \cite{anik2023prediction}.
+
+
+\section{Handling Class Imbalance in Crash Data}
+
+Crash-severity datasets are inherently imbalanced because severe and fatal crashes occur far less frequently than minor collisions. This distributional skew can significantly degrade the predictive performance of machine-learning models, particularly for the minority classes. To address this challenge, researchers have proposed various data-level and algorithm-level techniques, including SMOTE, ADASYN, random oversampling, threshold moving, and cost-sensitive learning. Recent transportation-safety studies have demonstrated that these approaches can substantially improve classification performance when properly implemented. However, the literature also emphasizes that resampling techniques should be applied only to the training data to prevent data leakage and that inappropriate imbalance correction may introduce bias or reduce model generalizability \cite{bates2012effectiveness}. An alternative strategy, and the one adopted in the source project underlying this thesis, is to reformulate a highly imbalanced multi-class problem into a binary classification task when the rarest classes contain insufficient observations for reliable learning. Although this approach reduces the level of outcome granularity, it avoids generating synthetic samples and provides a more stable learning framework for highly skewed crash-severity data.
+
+
+\section{Speed, Speed Enforcement, and Crash Severity}
+
+Beyond the machine-learning literature, a substantial body of transportation-safety research has established a strong relationship between vehicle speed and crash severity. Evidence from national transportation agencies consistently shows that excessive speed increases both the likelihood of crash occurrence and the probability of severe or fatal injuries. Speeding is also frequently associated with other high-risk behaviors, including impaired driving and aggressive driving, indicating that speed rarely acts as an isolated risk factor. These findings support the use of composite speed-related indicators, rather than relying on an isolated speed variable, when modeling crash severity \cite{rychlicki2025synthetic}. Evidence from automated speed-enforcement programs further strengthens the causal relationship between speed reduction and improved road safety. Recent evaluations of speed-camera deployments in major metropolitan areas have reported significant reductions in injury crashes, traffic collisions, and fatal or serious-injury outcomes following enforcement implementation. These findings demonstrate that reducing vehicle speed through targeted policy interventions can substantially improve road safety, providing strong empirical support for incorporating speed-related variables into crash-severity prediction models. Consequently, the present study considers speed-related factors as one of the principal components influencing crash severity.
+
+
+
+\section{The US-Accidents Dataset in the Literature}
+
+The dataset used in this thesis belongs to the widely adopted US-Accidents corpus, one of the largest publicly available traffic accident datasets for transportation-safety research. The dataset integrates accident records compiled from multiple sources, including transportation agencies, law-enforcement authorities, traffic cameras, weather stations, and road-network sensors across the contiguous United States. Owing to its large scale, rich feature set, and continuous updates, the US-Accidents dataset has been extensively employed in studies involving crash-severity prediction, accident-risk assessment, and explainable machine learning. Recent studies have also combined this dataset with deep-learning architectures and SHAP-based interpretation techniques, further demonstrating its suitability for developing accurate and interpretable crash-severity prediction models \cite{ogungbire2023deep}. The 10,000-record subset used in this thesis is derived from the same US-Accidents data lineage and provides a representative sample for evaluating machine-learning models while maintaining manageable computational requirements.
+
+\section{Research Gap}
+
+Despite significant progress in crash-severity prediction research, several important gaps remain. Most previous studies evaluate only a limited number of machine-learning models, making comprehensive performance comparisons difficult. Furthermore, many studies rely on datasets containing explicitly recorded speed-related variables, whereas publicly available datasets often lack direct speed or speed-violation information. Existing literature also places limited emphasis on comparing SHAP-based feature importance with the native importance measures produced by tree-based models. In addition, model-selection procedures are often insufficiently documented, reducing the transparency and reproducibility of reported results. These limitations motivate the methodology adopted in this thesis, which combines systematic model benchmarking, proxy-based speed-risk feature engineering, transparent model-selection criteria, and comparative explainability analysis using SHAP and native feature importance. Table~\ref{tab:research_gap} provides a structured summary comparing previous studies with the approach adopted in this thesis.
+
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{|p{5.2cm}|p{4.8cm}|p{5.2cm}|}
+\hline
+\textbf{Research Aspect} & \textbf{Existing Studies} & \textbf{This Thesis} \\ \hline
+
+Model Evaluation &
+Most studies evaluate only a limited number of machine-learning models \cite{alanazi2025predicting}\cite{rezashoar2024hybrid}\cite{chen2025traffic}. &
+Evaluates ten machine-learning models under identical experimental settings. \\ \hline
+
+Speed-related Features &
+Many studies rely on directly recorded speed or speed-violation variables \cite{wei2023applying}\cite{mohammed2026prediction}. &
+Constructs proxy speed-risk features through feature engineering because direct speed data are unavailable. \\ \hline
+
+Explainability &
+Most studies report SHAP-based feature importance without comparing it with native model importance \cite{rifat2024explainable}\cite{dong2022predicting}\cite{li2023using} &
+Compares SHAP explanations with native model feature importance for improved interpretability. \\ \hline
+
+Model Selection &
+Model-selection criteria are often insufficiently documented in previous studies \cite{kotsyubynska2026machine}. &
+Applies transparent filtering criteria based on accuracy, overfitting, and train--test performance gap. \\ \hline
+
+Dataset &
+Most studies employ large-scale crash datasets such as the US-Accidents dataset \cite{moosavi2019accident}\cite{moosavi2019countrywide}\cite{aboulola2024improving}. &
+Uses a representative subset of the US-Accidents dataset with comprehensive preprocessing and feature engineering. \\ \hline
+
+\end{tabular}
+\caption{Comparison of Existing Studies and the Present Research}
+\label{tab:research_gap}
+\end{table}
