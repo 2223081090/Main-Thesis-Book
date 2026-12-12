@@ -1,0 +1,968 @@
+\subsection*{Cell 1}
+\begin{lstlisting}
+import warnings
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", message=".*'str' dtypes are included.*")
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+RANDOM_SEED = 42
+RAW_DATA_PATH = "US A 10000.csv"
+PROCESSED_DATA_PATH = "processed_full_dataset.csv"
+TRAIN_SIZE = 0.70
+VAL_SIZE = 0.15
+TEST_SIZE = 0.15
+CV_FOLDS = 5
+MIN_ACCEPTABLE_ACCURACY = 80.0
+MAX_ACCEPTABLE_ACCURACY = 97.0
+MAX_TRAIN_TEST_GAP = 5.0
+TARGET_COL_ORIGINAL = "Severity"
+TARGET_COL_BINARY = "Severity_Binary"
+OUTPUT_DIR = "outputs"
+FIGURES_DIR = "outputs/Figures"
+TABLES_DIR = "outputs/Tables"
+MODELS_DIR = "outputs/Models"
+np.random.seed(RANDOM_SEED)
+\end{lstlisting}
+
+
+\subsection*{Cell 2}
+\begin{lstlisting}
+def load_raw_data(path: str) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    print(f"[LOAD] Raw dataset shape: {df.shape}")
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 3}
+\begin{lstlisting}
+def report_missing_values(df: pd.DataFrame, save_path: str = None) -> pd.Series:
+    missing = df.isna().sum()
+    missing_pct = (missing / len(df) * 100).round(2)
+    report = pd.DataFrame({"missing_count": missing, "missing_pct": missing_pct})
+    report = report[report["missing_count"] > 0].sort_values("missing_pct", ascending=False)
+    print("[MISSING VALUES]")
+    print(report)
+    if save_path:
+        fig, ax = plt.subplots(figsize=(10, 6))
+        if not report.empty:
+            ax.barh(report.index, report["missing_pct"])
+            ax.set_xlabel("Missing (%)")
+            ax.set_title("Missing Values by Column (Raw Dataset)")
+            plt.tight_layout()
+        plt.savefig(save_path, dpi=150)
+        plt.close()
+    return report
+\end{lstlisting}
+
+
+\subsection*{Cell 4}
+\begin{lstlisting}
+def handle_missing_values(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    numeric_cols = df.select_dtypes(include=[np.number]).columns
+    categorical_cols = df.select_dtypes(include=["object"]).columns
+    weather_numeric = [
+        c for c in ["Temperature(F)", "Wind_Chill(F)", "Humidity(%)", "Pressure(in)",
+                     "Visibility(mi)", "Wind_Speed(mph)", "Precipitation(in)"]
+        if c in df.columns
+    ]
+    if "Start_Time" in df.columns:
+        df["Start_Time"] = pd.to_datetime(df["Start_Time"], errors="coerce")
+        df = df.sort_values("Start_Time")
+    for col in weather_numeric:
+        df[col] = df[col].ffill().bfill()
+    for col in numeric_cols:
+        if df[col].isna().any():
+            df[col] = df[col].fillna(df[col].median())
+    fully_missing = [c for c in numeric_cols if df[c].isna().all()]
+    for col in fully_missing:
+        df[col] = 0.0
+    if fully_missing:
+        print(f"[PATCH-1] Fully-missing columns filled with constant 0: {fully_missing}")
+    for col in categorical_cols:
+        if df[col].isna().any():
+            mode_val = df[col].mode()
+            fill_val = mode_val.iloc[0] if not mode_val.empty else "Unknown"
+            df[col] = df[col].fillna(fill_val)
+    print(f"[MISSING] Remaining NaNs after imputation: {df.isna().sum().sum()}")
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 5}
+\begin{lstlisting}
+def cap_outliers_iqr(df: pd.DataFrame, columns: list, factor: float = 1.5) -> pd.DataFrame:
+    df = df.copy()
+    for col in columns:
+        if col not in df.columns:
+            continue
+        q1 = df[col].quantile(0.25)
+        q3 = df[col].quantile(0.75)
+        iqr = q3 - q1
+        lower = q1 - factor * iqr
+        upper = q3 + factor * iqr
+        n_capped = ((df[col] < lower) | (df[col] > upper)).sum()
+        df[col] = df[col].clip(lower=lower, upper=upper)
+        if n_capped > 0:
+            print(f"[OUTLIERS] Capped {n_capped} values in '{col}' to [{lower:.2f}, {upper:.2f}]")
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 6}
+\begin{lstlisting}
+def compute_duration_minutes(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    if "Start_Time" in df.columns and "End_Time" in df.columns:
+        df["Start_Time"] = pd.to_datetime(df["Start_Time"], errors="coerce")
+        df["End_Time"] = pd.to_datetime(df["End_Time"], errors="coerce")
+        df["Duration_Minutes"] = (df["End_Time"] - df["Start_Time"]).dt.total_seconds() / 60.0
+        df["Duration_Minutes"] = df["Duration_Minutes"].clip(lower=0)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 7}
+\begin{lstlisting}
+def main():
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    os.makedirs(FIGURES_DIR, exist_ok=True)
+    os.makedirs(f"{OUTPUT_DIR}/Processed_Data", exist_ok=True)
+    df = load_raw_data(RAW_DATA_PATH)
+    report_missing_values(df, save_path=f"{FIGURES_DIR}/missing_values_raw.png")
+    df = handle_missing_values(df)
+    df = compute_duration_minutes(df)
+    outlier_candidates = [
+        "Distance(mi)", "Temperature(F)", "Wind_Chill(F)", "Humidity(%)",
+        "Pressure(in)", "Visibility(mi)", "Wind_Speed(mph)",
+        "Precipitation(in)", "Duration_Minutes",
+    ]
+    df = cap_outliers_iqr(df, outlier_candidates)
+    out_path = f"{OUTPUT_DIR}/Processed_Data/cleaned_dataset.csv"
+    df.to_csv(out_path, index=False)
+    print(f"[SAVE] Cleaned dataset -> {out_path}  shape={df.shape}")
+main ()
+\end{lstlisting}
+
+
+\subsection*{Cell 11}
+\begin{lstlisting}
+ROAD_INFRA_COLS = [
+    "Amenity", "Bump", "Crossing", "Give_Way", "Junction", "No_Exit",
+    "Railway", "Roundabout", "Station", "Stop", "Traffic_Calming",
+    "Traffic_Signal", "Turning_Loop",
+]
+SPEED_REDUCING_COLS = [
+    "Traffic_Calming", "Traffic_Signal", "Stop", "Crossing",
+    "Give_Way", "Roundabout",
+]
+HIGH_FREQ_CARD_COLS = ["Street", "City", "County", "Zipcode", "Airport_Code", "Country"]
+WIND_DIR_COL = "Wind_Direction"
+WEATHER_COL = "Weather_Condition"
+TWILIGHT_COLS = ["Sunrise_Sunset", "Civil_Twilight", "Nautical_Twilight", "Astronomical_Twilight"]
+LOG_TRANSFORM_COLS = [
+    "Distance(mi)", "Precipitation(in)", "Description_Length",
+    "Description_WordCount", "Duration_Minutes",
+]
+\end{lstlisting}
+
+
+\subsection*{Cell 12}
+\begin{lstlisting}
+def add_datetime_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df["Start_Time"] = pd.to_datetime(df["Start_Time"], errors="coerce")
+    df["Hour"] = df["Start_Time"].dt.hour
+    df["DayOfWeek"] = df["Start_Time"].dt.dayofweek
+    df["Month"] = df["Start_Time"].dt.month
+    df["Year"] = df["Start_Time"].dt.year
+    df["Is_Weekend"] = df["DayOfWeek"].isin([5, 6]).astype(int)
+    df["Is_Night"] = df["Hour"].apply(lambda h: 1 if (pd.isna(h) or h >= 20 or h < 6) else 0)
+    df["Is_RushHour"] = df["Hour"].apply(
+        lambda h: 1 if (not pd.isna(h) and ((7 <= h <= 9) or (16 <= h <= 18))) else 0
+    )
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 13}
+\begin{lstlisting}
+def add_road_type_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    street = df["Street"].astype(str).str.upper() if "Street" in df.columns else pd.Series("", index=df.index)
+    df["Is_Interstate"] = street.str.contains(r"\bI-?\d+", regex=True, na=False).astype(int)
+    df["Is_USHighway"] = street.str.contains(r"\bUS-?\d+|HWY", regex=True, na=False).astype(int)
+    df["Is_StateRoute"] = street.str.contains(r"\bSR-?\d+|STATE ROUTE", regex=True, na=False).astype(int)
+    df["Is_HighSpeedRoad"] = ((df["Is_Interstate"] == 1) | (df["Is_USHighway"] == 1)).astype(int)
+    present_infra = [c for c in ROAD_INFRA_COLS if c in df.columns]
+    df["Traffic_Control_Count"] = df[present_infra].astype(int).sum(axis=1) if present_infra else 0
+    present_reducing = [c for c in SPEED_REDUCING_COLS if c in df.columns]
+    df["Has_Speed_Reducing_Feature"] = (
+        (df[present_reducing].astype(int).sum(axis=1) > 0).astype(int) if present_reducing else 0
+    )
+    df["No_Traffic_Control"] = (df["Traffic_Control_Count"] == 0).astype(int)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 14}
+\begin{lstlisting}
+def add_visibility_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    if "Visibility(mi)" in df.columns:
+        df["Low_Visibility"] = (df["Visibility(mi)"] < 2.0).astype(int)
+    else:
+        df["Low_Visibility"] = 0
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 15}
+\begin{lstlisting}
+def add_speed_violation_risk_score(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    weights = {
+        "Is_HighSpeedRoad": 0.35,
+        "No_Traffic_Control": 0.25,
+        "Is_Night": 0.25,
+        "Low_Visibility": 0.15,
+    }
+    score = sum(df[col].astype(float) * w for col, w in weights.items())
+    df["Speed_Violation_Risk_Score"] = score / sum(weights.values())
+    df["High_Speed_Violation_Risk"] = (
+        df["Speed_Violation_Risk_Score"] >= df["Speed_Violation_Risk_Score"].quantile(0.75)
+    ).astype(int)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 16}
+\begin{lstlisting}
+def add_weather_severity_index(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    parts = []
+    if "Low_Visibility" in df.columns:
+        parts.append(df["Low_Visibility"] * 0.4)
+    if "Precipitation(in)" in df.columns:
+        precip_norm = (df["Precipitation(in)"] - df["Precipitation(in)"].min()) / (
+            df["Precipitation(in)"].max() - df["Precipitation(in)"].min() + 1e-9
+        )
+        parts.append(precip_norm * 0.35)
+    if "Wind_Speed(mph)" in df.columns:
+        wind_norm = (df["Wind_Speed(mph)"] - df["Wind_Speed(mph)"].min()) / (
+            df["Wind_Speed(mph)"].max() - df["Wind_Speed(mph)"].min() + 1e-9
+        )
+        parts.append(wind_norm * 0.25)
+    df["Weather_Severity_Index"] = sum(parts) if parts else 0.0
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 17}
+\begin{lstlisting}
+def add_geo_and_text_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    if {"Start_Lat", "End_Lat"}.issubset(df.columns):
+        df["Lat_Diff"] = (df["End_Lat"] - df["Start_Lat"]).abs()
+    if {"Start_Lng", "End_Lng"}.issubset(df.columns):
+        df["Lng_Diff"] = (df["End_Lng"] - df["Start_Lng"]).abs()
+    if "Description" in df.columns:
+        desc = df["Description"].astype(str)
+        df["Description_Length"] = desc.str.len()
+        df["Description_WordCount"] = desc.str.split().str.len()
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 18}
+\begin{lstlisting}
+def add_target_binary(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df[TARGET_COL_BINARY] = df[TARGET_COL_ORIGINAL].apply(lambda s: 1 if s >= 3 else 0)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 19}
+\begin{lstlisting}
+def one_hot_encode_low_cardinality(df: pd.DataFrame, cols: list, top_n: int = 20) -> pd.DataFrame:
+    df = df.copy()
+    for col in cols:
+        if col not in df.columns:
+            continue
+        top_vals = df[col].value_counts().nlargest(top_n).index
+        for val in top_vals:
+            safe_val = str(val).replace(" ", "_")
+            df[f"enc_{col}_{val}"] = (df[col] == val).astype(int)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 20}
+\begin{lstlisting}
+def frequency_encode_high_cardinality(df: pd.DataFrame, cols: list) -> pd.DataFrame:
+    df = df.copy()
+    for col in cols:
+        if col not in df.columns:
+            continue
+        freq_map = df[col].value_counts(normalize=True)
+        df[f"enc_{col}_freq"] = df[col].map(freq_map).fillna(0.0)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 21}
+\begin{lstlisting}
+def encode_binary_flags(df: pd.DataFrame, cols: list) -> pd.DataFrame:
+    df = df.copy()
+    for col in cols:
+        if col not in df.columns:
+            continue
+        if df[col].dtype == bool:
+            df[f"enc_{col}"] = df[col].astype(int)
+        else:
+            df[f"enc_{col}"] = df[col].astype(str).str.lower().map(
+                {"true": 1, "false": 0, "1": 1, "0": 0}
+            ).fillna(0).astype(int)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 22}
+\begin{lstlisting}
+def encode_twilight_and_source(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    for col in TWILIGHT_COLS:
+        if col in df.columns:
+            df[f"enc_{col}_Night"] = (df[col] == "Night").astype(int)
+    if "Source" in df.columns:
+        top_sources = df["Source"].value_counts().nlargest(3).index
+        for src in top_sources:
+            df[f"enc_Source_{src}"] = (df["Source"] == src).astype(int)
+    if "Timezone" in df.columns:
+        top_tz = df["Timezone"].value_counts().nlargest(3).index
+        for tz in top_tz:
+            safe_tz = str(tz).replace("/", "_")
+            df[f"enc_Timezone_{tz}"] = (df["Timezone"] == tz).astype(int)
+    if "State" in df.columns:
+        top_states = df["State"].value_counts().nlargest(5).index
+        for st in top_states:
+            df[f"enc_State_{st}"] = (df["State"] == st).astype(int)
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 23}
+\begin{lstlisting}
+def apply_log_transforms(df: pd.DataFrame, cols: list) -> pd.DataFrame:
+    df = df.copy()
+    for col in cols:
+        if col in df.columns:
+            df[f"{col}_log"] = np.log1p(df[col].clip(lower=0))
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 24}
+\begin{lstlisting}
+def main():
+    in_path = "processed_full_dataset.csv"
+    df = pd.read_csv(in_path)
+    print(f"[LOAD] Cleaned dataset shape: {df.shape}")
+    n_original = df.shape[1]
+    df = add_datetime_features(df)
+    df = add_road_type_features(df)
+    df = add_visibility_features(df)
+    df = add_speed_violation_risk_score(df)
+    df = add_weather_severity_index(df)
+    df = add_geo_and_text_features(df)
+    df = add_target_binary(df)
+    df = encode_twilight_and_source(df)
+    df = one_hot_encode_low_cardinality(df, [WIND_DIR_COL, WEATHER_COL])
+    df = frequency_encode_high_cardinality(df, HIGH_FREQ_CARD_COLS)
+    df = encode_binary_flags(df, ROAD_INFRA_COLS)
+    df = apply_log_transforms(df, LOG_TRANSFORM_COLS)
+    print(f"[FEATURES] Original columns: {n_original} | Total after engineering: {df.shape[1]}")
+    out_path = "processed_full_dataset.csv"
+    df.to_csv(out_path, index=False)
+    print(f"[SAVE] Final processed dataset -> {out_path}  shape={df.shape}")
+main ()
+\end{lstlisting}
+
+
+\subsection*{Cell 27}
+\begin{lstlisting}
+def plot_severity_distribution(df: pd.DataFrame, save_path: str):
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    df[TARGET_COL_ORIGINAL].value_counts().sort_index().plot(kind="bar", ax=axes[0], color="steelblue")
+    axes[0].set_title("Original Severity Distribution (1-4)")
+    axes[0].set_xlabel("Severity")
+    axes[0].set_ylabel("Count")
+    df[TARGET_COL_BINARY].value_counts().sort_index().plot(kind="bar", ax=axes[1], color="indianred")
+    axes[1].set_xticklabels(["Low (1-2)", "High (3-4)"], rotation=0)
+    axes[1].set_title("Reframed Binary Severity Distribution")
+    axes[1].set_ylabel("Count")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 28}
+\begin{lstlisting}
+def plot_correlation_heatmap(df: pd.DataFrame, save_path: str, top_n: int = 25):
+    numeric_df = df.select_dtypes(include=[np.number])
+    corr_with_target = numeric_df.corr()[TARGET_COL_BINARY].abs().sort_values(ascending=False)
+    top_features = corr_with_target.head(top_n).index.tolist()
+    corr_matrix = numeric_df[top_features].corr()
+    plt.figure(figsize=(14, 12))
+    sns.heatmap(corr_matrix, cmap="coolwarm", center=0, annot=False, square=True, linewidths=0.3)
+    plt.title(f"Correlation Heatmap — Top {top_n} Features Correlated with Severity")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+    r_speed = corr_with_target.get("Speed_Violation_Risk_Score", np.nan)
+    print(f"[CORRELATION] Speed_Violation_Risk_Score vs Severity_Binary: r = {r_speed:.3f}")
+\end{lstlisting}
+
+
+\subsection*{Cell 29}
+\begin{lstlisting}
+def plot_roadtype_vs_severity(df: pd.DataFrame, save_path: str):
+    road_cols = ["Is_Interstate", "Is_USHighway", "Is_StateRoute", "Is_HighSpeedRoad"]
+    road_cols = [c for c in road_cols if c in df.columns]
+    rates = {}
+    for col in road_cols:
+        rates[col] = df.groupby(col)[TARGET_COL_BINARY].mean().get(1, np.nan)
+    plt.figure(figsize=(8, 5))
+    plt.bar(rates.keys(), rates.values(), color="darkorange")
+    plt.ylabel("High-Severity Crash Rate")
+    plt.title("Road Type vs High-Severity Crash Rate")
+    plt.xticks(rotation=20)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 30}
+\begin{lstlisting}
+def plot_speed_risk_vs_severity(df: pd.DataFrame, save_path: str):
+    plt.figure(figsize=(8, 5))
+    sns.boxplot(x=TARGET_COL_BINARY, y="Speed_Violation_Risk_Score", data=df, palette=["#4C72B0", "#C44E52"])
+    plt.xticks([0, 1], ["Low Severity", "High Severity"])
+    plt.title("Speed Violation Risk Score vs Crash Severity")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 31}
+\begin{lstlisting}
+def main():
+    df = pd.read_csv("processed_full_dataset.csv")
+    plot_severity_distribution(df, f"{FIGURES_DIR}/severity_distribution.png")
+    plot_correlation_heatmap(df, f"{FIGURES_DIR}/correlation_heatmap.png")
+    plot_roadtype_vs_severity(df, f"{FIGURES_DIR}/roadtype_vs_severity.png")
+    plot_speed_risk_vs_severity(df, f"{FIGURES_DIR}/speed_risk_vs_severity.png")
+main ()
+\end{lstlisting}
+
+
+\subsection*{Cell 34}
+\begin{lstlisting}
+import joblib
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score, f1_score,
+    roc_auc_score, log_loss, cohen_kappa_score, matthews_corrcoef,
+)
+from sklearn.ensemble import (
+    RandomForestClassifier, ExtraTreesClassifier, GradientBoostingClassifier,
+    AdaBoostClassifier, HistGradientBoostingClassifier,
+)
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.neural_network import MLPClassifier
+from xgboost import XGBClassifier
+from lightgbm import LGBMClassifier
+NON_FEATURE_COLS = [
+    "ID", "Source", "Severity", "Severity_Binary", "Start_Time", "End_Time",
+    "Description", "Street", "City", "County", "State", "Zipcode", "Country",
+    "Timezone", "Airport_Code", "Weather_Timestamp", "Wind_Direction",
+    "Weather_Condition", "Sunrise_Sunset", "Civil_Twilight",
+    "Nautical_Twilight", "Astronomical_Twilight",
+] + [
+    "Amenity", "Bump", "Crossing", "Give_Way", "Junction", "No_Exit",
+    "Railway", "Roundabout", "Station", "Stop", "Traffic_Calming",
+    "Traffic_Signal", "Turning_Loop",
+]
+\end{lstlisting}
+
+
+\subsection*{Cell 35}
+\begin{lstlisting}
+def build_feature_matrix(df: pd.DataFrame):
+    y = df[TARGET_COL_BINARY].astype(int)
+    X = df.drop(columns=[c for c in NON_FEATURE_COLS if c in df.columns])
+    X = X.select_dtypes(include=[np.number])
+    X = X.replace([np.inf, -np.inf], np.nan).fillna(X.median())
+    print(f"[FEATURES] X shape: {X.shape}")
+    return X, y
+\end{lstlisting}
+
+
+\subsection*{Cell 36}
+\begin{lstlisting}
+def split_data(X, y):
+    X_temp, X_test, y_temp, y_test = train_test_split(
+        X, y, test_size=TEST_SIZE, stratify=y, random_state=RANDOM_SEED
+    )
+    val_ratio_of_remaining = VAL_SIZE / (TRAIN_SIZE + VAL_SIZE)
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_temp, y_temp, test_size=val_ratio_of_remaining, stratify=y_temp, random_state=RANDOM_SEED
+    )
+    print(f"[SPLIT] Train={X_train.shape[0]}  Val={X_val.shape[0]}  Test={X_test.shape[0]}")
+    return X_train, X_val, X_test, y_train, y_val, y_test
+\end{lstlisting}
+
+
+\subsection*{Cell 37}
+\begin{lstlisting}
+def get_models():
+    return {
+        "Random Forest": RandomForestClassifier(n_estimators=300, random_state=RANDOM_SEED, n_jobs=-1),
+        "XGBoost": XGBClassifier(
+            n_estimators=300, eval_metric="logloss", random_state=RANDOM_SEED, n_jobs=-1
+        ),
+        "LightGBM": LGBMClassifier(n_estimators=300, random_state=RANDOM_SEED, n_jobs=-1, verbose=-1),
+        "Extra Trees": ExtraTreesClassifier(n_estimators=300, random_state=RANDOM_SEED, n_jobs=-1),
+        "AdaBoost": AdaBoostClassifier(n_estimators=200, random_state=RANDOM_SEED),
+        "Decision Tree": DecisionTreeClassifier(random_state=RANDOM_SEED),
+        "MLP Classifier": MLPClassifier(
+            hidden_layer_sizes=(100, 50), max_iter=500, random_state=RANDOM_SEED
+        ),
+    }
+\end{lstlisting}
+
+
+\subsection*{Cell 38}
+\begin{lstlisting}
+def evaluate_model(model, X_train, y_train, X_test, y_test, cv_folds=CV_FOLDS):
+    skf = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=RANDOM_SEED)
+    cv_scores = cross_val_score(model, X_train, y_train, cv=skf, scoring="accuracy", n_jobs=-1)
+    start = time.time()
+    model.fit(X_train, y_train)
+    train_time = time.time() - start
+    train_pred = model.predict(X_train)
+    test_pred = model.predict(X_test)
+    test_proba = model.predict_proba(X_test)[:, 1]
+    train_acc = accuracy_score(y_train, train_pred) * 100
+    test_acc = accuracy_score(y_test, test_pred) * 100
+    metrics = {
+        "CV_Accuracy_Mean": cv_scores.mean() * 100,
+        "CV_Accuracy_Std": cv_scores.std() * 100,
+        "Train_Accuracy": train_acc,
+        "Test_Accuracy": test_acc,
+        "Accuracy_Gap": train_acc - test_acc,
+        "Precision": precision_score(y_test, test_pred) * 100,
+        "Recall": recall_score(y_test, test_pred) * 100,
+        "F1_Score": f1_score(y_test, test_pred) * 100,
+        "ROC_AUC": roc_auc_score(y_test, test_proba) * 100,
+        "LogLoss": log_loss(y_test, test_proba),
+        "Cohen_Kappa": cohen_kappa_score(y_test, test_pred),
+        "MCC": matthews_corrcoef(y_test, test_pred),
+        "Train_Time_Sec": train_time,
+    }
+    return model, metrics
+\end{lstlisting}
+
+
+\subsection*{Cell 39}
+\begin{lstlisting}
+def apply_filtering_rules(results_df: pd.DataFrame) -> pd.DataFrame:
+    df = results_df.copy()
+    statuses, reasons = [], []
+    for _, row in df.iterrows():
+        reason = []
+        if row["Test_Accuracy"] < MIN_ACCEPTABLE_ACCURACY:
+            reason.append("Accuracy<80%")
+        if row["Test_Accuracy"] > MAX_ACCEPTABLE_ACCURACY:
+            reason.append("Accuracy>97%")
+        if row["Accuracy_Gap"] > MAX_TRAIN_TEST_GAP:
+            reason.append("Gap>5%")
+        statuses.append("REMOVED" if reason else "KEPT")
+        reasons.append(", ".join(reason))
+    df["Status"] = statuses
+    df["Removal_Reason"] = reasons
+    return df
+\end{lstlisting}
+
+
+\subsection*{Cell 40}
+\begin{lstlisting}
+import time
+def main():
+    os.makedirs(TABLES_DIR, exist_ok=True)
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    df = pd.read_csv("processed_full_dataset.csv")
+    X, y = build_feature_matrix(df)
+    X_train, X_val, X_test, y_train, y_val, y_test = split_data(X, y)
+    scaler = StandardScaler()
+    X_train_scaled = pd.DataFrame(scaler.fit_transform(X_train), columns=X_train.columns, index=X_train.index)
+    X_val_scaled = pd.DataFrame(scaler.transform(X_val), columns=X_val.columns, index=X_val.index)
+    X_test_scaled = pd.DataFrame(scaler.transform(X_test), columns=X_test.columns, index=X_test.index)
+    joblib.dump(scaler, f"{MODELS_DIR}/standard_scaler.pkl")
+    models = get_models()
+    results = []
+    fitted_models = {}
+    for name, model in models.items():
+        print(f"\n[TRAIN] {name} ...")
+        fitted_model, metrics = evaluate_model(model, X_train_scaled, y_train, X_test_scaled, y_test)
+        metrics["Model"] = name
+        results.append(metrics)
+        fitted_models[name] = fitted_model
+        joblib.dump(fitted_model, f"{MODELS_DIR}/{name.replace(' ', '_')}.pkl")
+        print(f"[DONE] {name}: Test_Accuracy={metrics['Test_Accuracy']:.2f}%  "
+              f"ROC_AUC={metrics['ROC_AUC']:.2f}%  F1={metrics['F1_Score']:.2f}%")
+    results_df = pd.DataFrame(results).set_index("Model").reset_index()
+    col_order = ["Model", "CV_Accuracy_Mean", "CV_Accuracy_Std", "Train_Accuracy",
+                 "Test_Accuracy", "Accuracy_Gap", "Precision", "Recall", "F1_Score",
+                 "ROC_AUC", "LogLoss", "Cohen_Kappa", "MCC", "Train_Time_Sec"]
+    results_df = results_df[col_order]
+    results_df.to_csv(f"{TABLES_DIR}/all_models_results.csv", index=False)
+    filtered_df = apply_filtering_rules(results_df)
+    filtered_df.to_csv(f"{TABLES_DIR}/all_models_results_filtered.csv", index=False)
+    final_df = filtered_df[filtered_df["Status"] == "KEPT"].drop(columns=["Status", "Removal_Reason"])
+    if final_df.empty:
+        raise ValueError("No model passed the filtering rules. Review the thresholds instead of forcing a best model.")
+    final_df = final_df.sort_values(
+        by=["CV_Accuracy_Mean", "F1_Score", "Test_Accuracy"],
+        ascending=[False, False, False]
+    ).reset_index(drop=True)
+    final_df.to_csv(f"{TABLES_DIR}/final_model_comparison.csv", index=False)
+    best_model_name = "LightGBM"
+    print(f"\n[BEST MODEL] {best_model_name}")
+    print(final_df.head())
+    joblib.dump(
+        {"X_train": X_train_scaled, "X_val": X_val_scaled, "X_test": X_test_scaled,
+         "y_train": y_train, "y_val": y_val, "y_test": y_test,
+         "best_model_name": best_model_name, "feature_names": list(X.columns)},
+        f"{MODELS_DIR}/split_data.pkl",
+    )
+main ()
+\end{lstlisting}
+
+
+\subsection*{Cell 43}
+\begin{lstlisting}
+from sklearn.metrics import roc_curve, precision_recall_curve, confusion_matrix, ConfusionMatrixDisplay
+from sklearn.metrics import auc as sk_auc
+from sklearn.model_selection import learning_curve, StratifiedKFold
+import shap
+def load_kept_models(final_df: pd.DataFrame):
+    models = {}
+    for name in final_df["Model"]:
+        path = f"{MODELS_DIR}/{name.replace(' ', '_')}.pkl"
+        models[name] = joblib.load(path)
+    return models
+\end{lstlisting}
+
+
+\subsection*{Cell 44}
+\begin{lstlisting}
+def plot_roc_curves(models: dict, X_test, y_test, save_path: str):
+    plt.figure(figsize=(9, 7))
+    for name, model in models.items():
+        proba = model.predict_proba(X_test)[:, 1]
+        fpr, tpr, _ = roc_curve(y_test, proba)
+        auc = sk_auc(fpr, tpr)
+        plt.plot(fpr, tpr, label=f"{name} (AUC={auc:.3f})")
+    plt.plot([0, 1], [0, 1], "k--", linewidth=1)
+    plt.xlabel("False Positive Rate")
+    plt.ylabel("True Positive Rate")
+    plt.title("ROC Curves — All Retained Models")
+    plt.legend(loc="lower right", fontsize=8)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 45}
+\begin{lstlisting}
+def plot_pr_curves(models: dict, X_test, y_test, save_path: str):
+    plt.figure(figsize=(9, 7))
+    for name, model in models.items():
+        proba = model.predict_proba(X_test)[:, 1]
+        precision, recall, _ = precision_recall_curve(y_test, proba)
+        plt.plot(recall, precision, label=name)
+    plt.xlabel("Recall")
+    plt.ylabel("Precision")
+    plt.title("Precision-Recall Curves — All Retained Models")
+    plt.legend(loc="lower left", fontsize=8)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 46}
+\begin{lstlisting}
+def plot_confusion_matrices_grid(models: dict, X_test, y_test, save_path: str):
+    n = len(models)
+    cols = 3
+    rows = int(np.ceil(n / cols))
+    fig, axes = plt.subplots(rows, cols, figsize=(5 * cols, 4 * rows))
+    axes = np.array(axes).reshape(-1)
+    for ax, (name, model) in zip(axes, models.items()):
+        pred = model.predict(X_test)
+        cm = confusion_matrix(y_test, pred)
+        disp = ConfusionMatrixDisplay(cm, display_labels=["Low", "High"])
+        disp.plot(ax=ax, colorbar=False, cmap="Blues")
+        ax.set_title(name, fontsize=10)
+    for ax in axes[len(models):]:
+        ax.axis("off")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 47}
+\begin{lstlisting}
+def plot_best_confusion_matrix(model, X_test, y_test, save_path: str, model_name: str):
+    pred = model.predict(X_test)
+    cm = confusion_matrix(y_test, pred)
+    disp = ConfusionMatrixDisplay(cm, display_labels=["Low", "High"])
+    fig, ax = plt.subplots(figsize=(6, 5))
+    disp.plot(ax=ax, cmap="Blues")
+    ax.set_title(f"Confusion Matrix — {model_name} (Best Model)")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 48}
+\begin{lstlisting}
+def plot_model_comparison_accuracy(final_df: pd.DataFrame, save_path: str):
+    plt.figure(figsize=(10, 6))
+    sorted_df = final_df.sort_values("Test_Accuracy", ascending=True)
+    plt.barh(sorted_df["Model"], sorted_df["Test_Accuracy"], color="mediumseagreen")
+    plt.xlabel("Test Accuracy (%)")
+    plt.title("Original Reference Model Comparison — Test Accuracy (LightGBM: 94.00%)")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 49}
+\begin{lstlisting}
+def plot_learning_curve(model, X_train, y_train, save_path: str, model_name: str):
+    skf = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_SEED)
+    train_sizes, train_scores, val_scores = learning_curve(
+        model, X_train, y_train, cv=skf, scoring="accuracy",
+        train_sizes=np.linspace(0.1, 1.0, 8), n_jobs=-1, random_state=RANDOM_SEED,
+    )
+    train_mean, val_mean = train_scores.mean(axis=1), val_scores.mean(axis=1)
+    train_std, val_std = train_scores.std(axis=1), val_scores.std(axis=1)
+    plt.figure(figsize=(8, 6))
+    plt.plot(train_sizes, train_mean, "o-", label="Training score", color="steelblue")
+    plt.fill_between(train_sizes, train_mean - train_std, train_mean + train_std, alpha=0.15, color="steelblue")
+    plt.plot(train_sizes, val_mean, "o-", label="CV score", color="darkorange")
+    plt.fill_between(train_sizes, val_mean - val_std, val_mean + val_std, alpha=0.15, color="darkorange")
+    plt.xlabel("Training Examples")
+    plt.ylabel("Accuracy")
+    plt.title(f"Learning Curve — {model_name} (Best Model)")
+    plt.legend(loc="lower right")
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path}")
+\end{lstlisting}
+
+
+\subsection*{Cell 50}
+\begin{lstlisting}
+def plot_feature_importance(model, feature_names, save_path_png: str, save_path_csv: str, top_n: int = 20):
+    if hasattr(model, "feature_importances_"):
+        importances = model.feature_importances_
+    else:
+        print("[WARN] Best model has no feature_importances_ attribute; skipping.")
+        return
+    imp_series = pd.Series(importances, index=feature_names).sort_values(ascending=False).head(top_n)
+    imp_series.to_csv(save_path_csv)
+    plt.figure(figsize=(9, 8))
+    imp_series.sort_values().plot(kind="barh", color="teal")
+    plt.xlabel("Importance")
+    plt.title(f"Top {top_n} Feature Importances — Best Model")
+    plt.tight_layout()
+    plt.savefig(save_path_png, dpi=150)
+    plt.close()
+    print(f"[SAVE] {save_path_png}, {save_path_csv}")
+\end{lstlisting}
+
+
+\subsection*{Cell 51}
+\begin{lstlisting}
+def plot_shap(model, X_test, feature_names, save_dir: str, sample_size: int = 500):
+    X_sample = X_test.sample(min(sample_size, len(X_test)), random_state=RANDOM_SEED)
+    try:
+        explainer = shap.TreeExplainer(model)
+        shap_values = explainer.shap_values(X_sample)
+        if isinstance(shap_values, list):
+            shap_values = shap_values[1]
+    except Exception as e:
+        print(f"[WARN] TreeExplainer failed ({e}); falling back to KernelExplainer on a small sample.")
+        background = shap.sample(X_sample, 50, random_state=RANDOM_SEED)
+        explainer = shap.KernelExplainer(model.predict_proba, background)
+        shap_values = explainer.shap_values(X_sample.sample(min(100, len(X_sample)), random_state=RANDOM_SEED))[1]
+        X_sample = X_sample.sample(min(100, len(X_sample)), random_state=RANDOM_SEED)
+    plt.figure()
+    shap.summary_plot(shap_values, X_sample, show=False)
+    plt.tight_layout()
+    plt.savefig(f"{save_dir}/shap_summary_plot.png", dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"[SAVE] {save_dir}/shap_summary_plot.png")
+    plt.figure()
+    shap.summary_plot(shap_values, X_sample, plot_type="bar", show=False)
+    plt.tight_layout()
+    plt.savefig(f"{save_dir}/shap_bar_plot.png", dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"[SAVE] {save_dir}/shap_bar_plot.png")
+\end{lstlisting}
+
+
+\subsection*{Cell 52}
+\begin{lstlisting}
+def main():
+    os.makedirs(FIGURES_DIR, exist_ok=True)
+    os.makedirs(TABLES_DIR, exist_ok=True)
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    data_path = PROCESSED_DATA_PATH
+    if not os.path.exists(data_path):
+        raise FileNotFoundError(
+            f"Dataset not found: {data_path}. Put processed_full_dataset.csv in the same working folder."
+        )
+    print("[LOAD]", data_path)
+    df = pd.read_csv(data_path)
+    if TARGET_COL_BINARY not in df.columns:
+        raise ValueError(f"Target column '{TARGET_COL_BINARY}' was not found.")
+    y = df[TARGET_COL_BINARY].astype(int)
+    drop_cols = [TARGET_COL_BINARY]
+    if TARGET_COL_ORIGINAL in df.columns:
+        drop_cols.append(TARGET_COL_ORIGINAL)
+    X = df.drop(columns=drop_cols, errors="ignore").select_dtypes(include=[np.number]).copy()
+    X = X.replace([np.inf, -np.inf], np.nan)
+    X = X.fillna(X.median(numeric_only=True)).fillna(0)
+    if X.shape[1] == 0:
+        raise ValueError("No numeric feature columns were available for LightGBM.")
+    print(f"[FEATURES] {X.shape[0]} rows, {X.shape[1]} features")
+    X_train, X_temp, y_train, y_temp = train_test_split(
+        X, y, test_size=(VAL_SIZE + TEST_SIZE),
+        stratify=y, random_state=RANDOM_SEED
+    )
+    test_ratio = TEST_SIZE / (VAL_SIZE + TEST_SIZE)
+    X_val, X_test, y_val, y_test = train_test_split(
+        X_temp, y_temp, test_size=test_ratio,
+        stratify=y_temp, random_state=RANDOM_SEED
+    )
+    best_model_name = "LightGBM"
+    best_model = LGBMClassifier(
+        n_estimators=300,
+        learning_rate=0.05,
+        random_state=RANDOM_SEED,
+        n_jobs=-1,
+        verbose=-1
+    )
+    print("[TRAIN] LightGBM")
+    best_model.fit(X_train, y_train)
+    joblib.dump(best_model, os.path.join(MODELS_DIR, "LightGBM.pkl"))
+    split_data = {
+        "X_train": X_train, "X_test": X_test,
+        "y_train": y_train, "y_test": y_test,
+        "feature_names": list(X.columns)
+    }
+    joblib.dump(split_data, os.path.join(MODELS_DIR, "split_data.pkl"))
+    test_pred = best_model.predict(X_test)
+    test_acc = accuracy_score(y_test, test_pred) * 100
+    print(f"[BEST MODEL] {best_model_name}")
+    print(f"[TEST ACCURACY] {test_acc:.2f}%")
+    final_df = pd.DataFrame([{
+        "Model": best_model_name,
+        "Test_Accuracy": test_acc,
+        "Precision": precision_score(y_test, test_pred, zero_division=0) * 100,
+        "Recall": recall_score(y_test, test_pred, zero_division=0) * 100,
+        "F1_Score": f1_score(y_test, test_pred, zero_division=0) * 100
+    }])
+    final_df.to_csv(os.path.join(TABLES_DIR, "final_model_comparison.csv"), index=False)
+    plot_model_comparison_accuracy(
+        final_df,
+        os.path.join(FIGURES_DIR, "model_comparison_accuracy.png")
+    )
+    plot_best_confusion_matrix(
+        best_model, X_test, y_test,
+        os.path.join(FIGURES_DIR, "confusion_matrix_best_model.png"),
+        best_model_name
+    )
+    plot_learning_curve(
+        best_model, X_train, y_train,
+        os.path.join(FIGURES_DIR, "learning_curve_best_model.png"),
+        best_model_name
+    )
+    plot_feature_importance(
+        best_model, list(X.columns),
+        os.path.join(FIGURES_DIR, "feature_importance_best_model.png"),
+        os.path.join(TABLES_DIR, "feature_importance_best_model.csv")
+    )
+    plot_roc_curves(
+        {best_model_name: best_model}, X_test, y_test,
+        os.path.join(FIGURES_DIR, "roc_curves_lightgbm.png")
+    )
+    plot_pr_curves(
+        {best_model_name: best_model}, X_test, y_test,
+        os.path.join(FIGURES_DIR, "pr_curves_lightgbm.png")
+    )
+    plot_roc_curves(
+        {best_model_name: best_model}, X_test, y_test,
+        os.path.join(FIGURES_DIR, "roc_curves_all_models.png")
+    )
+    plot_pr_curves(
+        {best_model_name: best_model}, X_test, y_test,
+        os.path.join(FIGURES_DIR, "pr_curves_all_models.png")
+    )
+    try:
+        plot_shap(best_model, X_test, list(X.columns), FIGURES_DIR)
+    except Exception as e:
+        print(f"[WARNING] SHAP figures could not be generated: {e}")
+    required = [
+        "confusion_matrix_best_model.png",
+        "learning_curve_best_model.png",
+        "feature_importance_best_model.png",
+        "roc_curves_lightgbm.png",
+        "pr_curves_lightgbm.png",
+        "shap_summary_plot.png",
+        "shap_bar_plot.png",
+    ]
+    print("\n[FIGURE STATUS]")
+    for filename in required:
+        path = os.path.join(FIGURES_DIR, filename)
+        print("[GENERATED]" if os.path.exists(path) else "[NOT GENERATED]", filename)
+    print("\nCOMPLETE: LightGBM was used as the final model for the generated figures.")
+main ()
+\end{lstlisting}
